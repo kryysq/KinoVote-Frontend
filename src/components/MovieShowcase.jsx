@@ -4,7 +4,7 @@ export default function MovieShowcase() {
   const slots = [1, 2, 3, 4];
 
   return (
-    <section id="library" className="library-section">
+    <section id="catalog" className="library-section">
       <div className="library-header">
         <div>
           <h2 className="library-title">Бібліотека фільмів</h2>
