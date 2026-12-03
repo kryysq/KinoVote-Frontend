@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   Copy,
@@ -20,16 +20,12 @@ import {
   ThumbsDown,
   Sparkles,
   Trash2,
+  Loader2,
 } from 'lucide-react';
-
-const TMDB_CATALOG = [
-  { id: 101, title: 'Початок (Inception)', year: 2010, genre: 'Фантастика, Трилер' },
-  { id: 102, title: 'Паразити', year: 2019, genre: 'Трилер, Драма' },
-  { id: 103, title: 'Людина-павук: Крізь Всесвіт', year: 2023, genre: 'Анімація, Екшн' },
-  { id: 104, title: 'Ножі наголо', year: 2019, genre: 'Детектив, Комедія' },
-  { id: 105, title: 'Темний лицар', year: 2008, genre: 'Бойовик, Кримінал' },
-  { id: 106, title: 'Інтерстеллар', year: 2014, genre: 'Фантастика, Драма' },
-];
+import {
+  searchTMDBMovies,
+  fetchTMDBRecommendations,
+} from '../api/kinovoteApi';
 
 export default function RoomWorkspace({
   room,
@@ -41,9 +37,86 @@ export default function RoomWorkspace({
   const [voteMode, setVoteMode] = useState('grid'); // 'grid' | 'swipe'
   const [swipeIndex, setSwipeIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [recommendations, setRecommendations] = useState([]);
+  const [isLoadingRecs, setIsLoadingRecs] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const isHost = room.hostEmail === currentUser.email;
+
+  // Стабільний ключ TMDB ID усіх фільмів кімнати (кандидати + переглянуті) для антиповтору
+  const excludeIdsKey = room.movies
+    .map((m) => m.tmdbId || m.tmdb_id)
+    .filter(Boolean)
+    .sort((a, b) => a - b)
+    .join(',');
+
+  // Завантаження антиповтор-рекомендацій з TMDB API
+  useEffect(() => {
+    let isMounted = true;
+    setIsLoadingRecs(true);
+
+    const excludeIds = excludeIdsKey
+      ? excludeIdsKey.split(',').map(Number)
+      : [];
+
+    fetchTMDBRecommendations(excludeIds)
+      .then((results) => {
+        if (isMounted) {
+          setRecommendations(results);
+          setIsLoadingRecs(false);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          setRecommendations([]);
+          setIsLoadingRecs(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [excludeIdsKey]);
+
+  // Живий пошук фільмів у TMDB із затримкою 350 мс під час введення
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchError('');
+      setIsSearching(false);
+      return;
+    }
+
+    let isMounted = true;
+    setIsSearching(true);
+    setSearchError('');
+
+    const timerId = setTimeout(() => {
+      searchTMDBMovies(trimmed)
+        .then((results) => {
+          if (isMounted) {
+            setSearchResults(results);
+            setIsSearching(false);
+          }
+        })
+        .catch((err) => {
+          if (isMounted) {
+            setSearchError(err.message);
+            setSearchResults([]);
+            setIsSearching(false);
+          }
+        });
+    }, 350);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timerId);
+    };
+  }, [searchQuery]);
 
   const handleCopyCode = () => {
     navigator.clipboard?.writeText(room.code);
@@ -85,17 +158,32 @@ export default function RoomWorkspace({
   };
 
   const handleAddMovie = (item) => {
-    const exists = room.movies.some((m) => m.title === item.title);
+    const tmdbId = item.tmdb_id || item.id;
+    const exists = room.movies.some(
+      (m) =>
+        (tmdbId && (m.tmdbId === tmdbId || m.tmdb_id === tmdbId)) ||
+        m.title.toLowerCase() === item.title.toLowerCase()
+    );
+
     if (exists) {
       setSearchQuery('');
+      setSearchResults([]);
       return;
     }
 
+    const formattedGenre = Array.isArray(item.genres)
+      ? item.genres.slice(0, 3).join(', ')
+      : item.genre || 'Кіно';
+
     const newMovie = {
       id: Date.now(),
+      tmdbId,
       title: item.title,
-      year: item.year,
-      genre: item.genre,
+      year: item.release_year || item.year || '—',
+      genre: formattedGenre,
+      posterUrl: item.poster_url || '',
+      overview: item.overview || '',
+      tmdbRating: item.rating || null,
       ratings: {},
       watched: false,
     };
@@ -105,6 +193,7 @@ export default function RoomWorkspace({
       movies: [newMovie, ...room.movies],
     });
     setSearchQuery('');
+    setSearchResults([]);
     setActiveTab('candidates');
   };
 
@@ -136,17 +225,20 @@ export default function RoomWorkspace({
     return score > Number(getAverageRating(best.ratings)) ? movie : best;
   }, null);
 
-  // Розумні рекомендації без уже переглянутих у цій кімнаті та без дублікатів у пулі
-  const existingTitles = new Set(room.movies.map((m) => m.title));
-  const smartRecommendations = TMDB_CATALOG.filter(
-    (item) => !existingTitles.has(item.title)
-  ).slice(0, 3);
+  const existingTmdbIds = new Set(
+    room.movies.map((m) => m.tmdbId || m.tmdb_id).filter(Boolean)
+  );
+  const existingTitles = new Set(
+    room.movies.map((m) => m.title.toLowerCase())
+  );
 
-  const searchResults = searchQuery.trim()
-    ? TMDB_CATALOG.filter((item) =>
-        item.title.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : [];
+  const smartRecommendations = recommendations
+    .filter(
+      (item) =>
+        !existingTmdbIds.has(item.tmdb_id) &&
+        !existingTitles.has(item.title.toLowerCase())
+    )
+    .slice(0, 4);
 
   const currentSwipeMovie =
     candidates.length > 0 ? candidates[swipeIndex % candidates.length] : null;
@@ -260,49 +352,86 @@ export default function RoomWorkspace({
         )}
       </div>
 
-      {/* 2. Пошук TMDB та розумні рекомендації (без переглянутих) */}
+      {/* 2. Живий пошук TMDB та розумні рекомендації (без переглянутих) */}
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div className="relative lg:col-span-5">
           <div className="form-input-wrap">
-            <Search size={16} />
+            {isSearching ? (
+              <Loader2 size={16} className="animate-spin text-rose-400" />
+            ) : (
+              <Search size={16} />
+            )}
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="form-input"
-              placeholder="Пошук фільму в TMDB (Початок, Паразити...)"
+              placeholder="Пошук будь-якого фільму в TMDB..."
             />
           </div>
 
-          {searchResults.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-30 mt-2 rounded-xl border border-white/15 bg-zinc-950 p-1.5 shadow-2xl">
-              {searchResults.map((item) => {
-                const alreadyAdded = existingTitles.has(item.title);
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-white/[0.05]"
-                  >
-                    <div>
-                      <p className="text-xs font-bold text-white">
-                        {item.title}
-                      </p>
-                      <p className="text-[11px] text-zinc-400">
-                        {item.genre} · {item.year}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={alreadyAdded}
-                      onClick={() => handleAddMovie(item)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-rose-500 disabled:opacity-40"
+          {searchQuery.trim() && (
+            <div className="absolute left-0 right-0 top-full z-30 mt-2 max-h-80 overflow-y-auto rounded-xl border border-white/15 bg-zinc-950 p-1.5 shadow-2xl">
+              {isSearching ? (
+                <div className="px-3 py-4 text-center text-xs text-zinc-400">
+                  Шукаємо в базі TMDB...
+                </div>
+              ) : searchError ? (
+                <div className="px-3 py-3 text-xs text-amber-300">
+                  {searchError}
+                </div>
+              ) : searchResults.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-zinc-400">
+                  Нічого не знайдено за запитом «{searchQuery.trim()}»
+                </div>
+              ) : (
+                searchResults.map((item) => {
+                  const alreadyAdded =
+                    existingTmdbIds.has(item.tmdb_id) ||
+                    existingTitles.has(item.title.toLowerCase());
+
+                  return (
+                    <div
+                      key={item.tmdb_id}
+                      className="flex items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 hover:bg-white/[0.05]"
                     >
-                      <Plus size={13} />
-                      <span>{alreadyAdded ? 'У списку' : 'Додати'}</span>
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {item.poster_url ? (
+                          <img
+                            src={item.poster_url}
+                            alt={item.title}
+                            className="h-11 w-8 shrink-0 rounded object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-11 w-8 shrink-0 items-center justify-center rounded bg-zinc-900 text-zinc-500">
+                            <Film size={14} />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-white">
+                            {item.title}
+                          </p>
+                          <p className="truncate text-[11px] text-zinc-400">
+                            {item.genres?.slice(0, 2).join(', ') || 'Кіно'} ·{' '}
+                            {item.release_year || '—'} · ★{' '}
+                            {Number(item.rating || 0).toFixed(1)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={alreadyAdded}
+                        onClick={() => handleAddMovie(item)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-rose-500 disabled:opacity-40"
+                      >
+                        <Plus size={13} />
+                        <span>{alreadyAdded ? 'У списку' : 'Додати'}</span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           )}
         </div>
@@ -312,17 +441,22 @@ export default function RoomWorkspace({
             <Sparkles size={14} className="text-rose-400" />
             <span>Рекомендації (без переглянутих):</span>
           </span>
-          {smartRecommendations.map((rec) => (
-            <button
-              key={rec.id}
-              type="button"
-              onClick={() => handleAddMovie(rec)}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-rose-500/50 hover:text-white"
-            >
-              <Plus size={12} className="text-rose-400" />
-              <span>{rec.title}</span>
-            </button>
-          ))}
+
+          {isLoadingRecs ? (
+            <span className="text-xs text-zinc-500">Оновлення добірки...</span>
+          ) : (
+            smartRecommendations.map((rec) => (
+              <button
+                key={rec.tmdb_id}
+                type="button"
+                onClick={() => handleAddMovie(rec)}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-rose-500/50 hover:text-white"
+              >
+                <Plus size={12} className="text-rose-400" />
+                <span>{rec.title}</span>
+              </button>
+            ))
+          )}
         </div>
       </div>
 
@@ -457,12 +591,24 @@ export default function RoomWorkspace({
                       <span>{getAverageRating(movie.ratings)}</span>
                     </span>
                   </div>
-                  <h3 className="mt-3 text-base font-extrabold text-white">
-                    {movie.title}
-                  </h3>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {movie.genre} · {movie.year}
-                  </p>
+
+                  <div className="mt-3 flex items-start gap-3">
+                    {movie.posterUrl && (
+                      <img
+                        src={movie.posterUrl}
+                        alt={movie.title}
+                        className="h-16 w-11 shrink-0 rounded-lg object-cover"
+                      />
+                    )}
+                    <div>
+                      <h3 className="text-base font-extrabold text-white">
+                        {movie.title}
+                      </h3>
+                      <p className="mt-1 text-xs text-zinc-400">
+                        {movie.genre} · {movie.year}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 {isHost && (
@@ -496,10 +642,22 @@ export default function RoomWorkspace({
                 {candidates.length}
               </span>
 
-              <div className="mt-4 flex aspect-[16/10] flex-col items-center justify-center rounded-xl border border-dashed border-zinc-700 bg-zinc-950 p-4">
-                <Film size={32} className="text-rose-500" />
-                <span className="mt-2 text-xs text-zinc-500">Постер TMDB</span>
-              </div>
+              {currentSwipeMovie.posterUrl ? (
+                <div className="mx-auto mt-4 aspect-[2/3] max-h-72 overflow-hidden rounded-xl border border-white/10 bg-zinc-950">
+                  <img
+                    src={currentSwipeMovie.posterUrl}
+                    alt={currentSwipeMovie.title}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              ) : (
+                <div className="mt-4 flex aspect-[16/10] flex-col items-center justify-center rounded-xl border border-dashed border-zinc-700 bg-zinc-950 p-4">
+                  <Film size={32} className="text-rose-500" />
+                  <span className="mt-2 text-xs text-zinc-500">
+                    Постер TMDB
+                  </span>
+                </div>
+              )}
 
               <h3 className="mt-4 text-xl font-extrabold text-white">
                 {currentSwipeMovie.title}
@@ -554,15 +712,21 @@ export default function RoomWorkspace({
                       isLeader ? 'border-amber-400/50' : 'border-white/15'
                     }`}
                   >
-                    <div className="relative flex aspect-[16/10] flex-col items-center justify-center rounded-xl border border-dashed border-zinc-700 bg-zinc-950 p-4">
+                    <div
+                      className={`relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-950 ${
+                        movie.posterUrl
+                          ? ''
+                          : 'flex flex-col items-center justify-center border border-dashed border-zinc-700 p-4'
+                      }`}
+                    >
                       {isLeader && (
-                        <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                        <span className="absolute left-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-black/80 px-2 py-0.5 text-[11px] font-bold text-amber-300">
                           <Trophy size={11} />
                           <span>Лідер</span>
                         </span>
                       )}
 
-                      <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/75 px-2 py-0.5 text-xs font-extrabold text-white">
+                      <span className="absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/80 px-2 py-0.5 text-xs font-extrabold text-white">
                         <Star
                           size={12}
                           className="fill-amber-400 text-amber-400"
@@ -570,10 +734,21 @@ export default function RoomWorkspace({
                         <span>{avg}</span>
                       </span>
 
-                      <Film size={26} className="text-zinc-500" />
-                      <span className="mt-1.5 text-[11px] text-zinc-500">
-                        Постер TMDB
-                      </span>
+                      {movie.posterUrl ? (
+                        <img
+                          src={movie.posterUrl}
+                          alt={movie.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                        />
+                      ) : (
+                        <>
+                          <Film size={26} className="text-zinc-500" />
+                          <span className="mt-1.5 text-[11px] text-zinc-500">
+                            Постер TMDB
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div className="mt-3 flex flex-1 flex-col">
