@@ -60,7 +60,6 @@ export default function RoomsDashboard({
 
   return (
     <section className="mx-auto max-w-7xl border-b border-white/10 px-4 py-14 sm:px-6 lg:px-8">
-      {/* 1. Сітка приватних кімнат або 2. Екран обмеження доступу для Гостя */}
       {!currentUser ? (
         <div className="rounded-2xl border border-white/15 bg-zinc-900/75 p-8 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
@@ -125,12 +124,12 @@ export default function RoomsDashboard({
           </div>
 
           {rooms.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/15 bg-zinc-900/40 p-10 text-center text-sm text-zinc-400">
+            <div className="room-empty-state">
               У вас поки немає кімнат. Натисніть «Нова кімната» або приєднайтеся
               за кодом друга!
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+            <div className="vote-grid">
               {rooms.map((room) => {
                 const isHost = room.hostEmail === currentUser.email;
                 const candidatesCount = room.movies.filter(
@@ -145,11 +144,11 @@ export default function RoomsDashboard({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        className={
                           room.isVotingActive
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                        }`}
+                            ? 'room-badge-live'
+                            : 'room-badge-paused'
+                        }
                       >
                         {room.isVotingActive
                           ? 'Голосування триває'
@@ -157,7 +156,7 @@ export default function RoomsDashboard({
                       </span>
 
                       {isHost && (
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-300">
+                        <span className="admin-badge">
                           <Crown size={12} />
                           <span>Адмін</span>
                         </span>
@@ -207,7 +206,7 @@ export default function RoomsDashboard({
         </div>
       )}
 
-      {/* 3. Інформаційний блок «Як працює KinoVote» */}
+      {/* Інформаційний блок «Як працює KinoVote» */}
       <div className="mt-14">
         <div className="mb-6 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400">
           <Sparkles size={15} />

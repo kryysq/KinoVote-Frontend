@@ -33,10 +33,7 @@ export default function SuperAdminPanel({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="w-full max-w-2xl rounded-2xl border border-amber-500/30 bg-zinc-900 p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="modal-card-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-top">
           <div className="modal-brand">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
@@ -83,7 +80,7 @@ export default function SuperAdminPanel({
         {/* Список усіх кімнат на платформі */}
         <div className="mt-5 max-h-80 space-y-2.5 overflow-y-auto pr-1">
           {rooms.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-xs text-zinc-400">
+            <div className="room-empty-state">
               На платформі зараз немає активних кімнат.
             </div>
           ) : (
