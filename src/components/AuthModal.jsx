@@ -9,7 +9,9 @@ import {
   Lock,
   AlertCircle,
   ShieldCheck,
+  Loader2,
 } from 'lucide-react';
+import { loginUser, registerUser } from '../api/kinovoteApi';
 
 export default function AuthModal({
   mode,
@@ -22,12 +24,15 @@ export default function AuthModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [authError, setAuthError] = useState('');
 
   useEffect(() => {
     if (!mode) return;
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
+        setAuthError('');
         onClose();
       }
     };
@@ -40,29 +45,53 @@ export default function AuthModal({
 
   const isRegister = mode === 'register';
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    if (isSubmitting) return;
 
-    const cleanEmail = email.trim().toLowerCase();
-    const fallbackName = cleanEmail.split('@')[0] || 'Користувач';
-    const displayName = isRegister
-      ? username.trim() || fallbackName
-      : fallbackName;
+    setIsSubmitting(true);
+    setAuthError('');
 
-    onAuthSuccess({
-      name: displayName,
-      email: cleanEmail,
-      isSuperAdmin: isSuperAdmin || cleanEmail.includes('admin'),
-    });
+    try {
+      const userProfile = isRegister
+        ? await registerUser({ username, email, password })
+        : await loginUser({ email, password });
 
-    setUsername('');
-    setEmail('');
-    setPassword('');
-    setIsSuperAdmin(false);
+      // Права суперадміна визначає бекенд (is_staff); чекбокс лишається
+      // локальним перемикачем для демонстрації панелі
+      onAuthSuccess({
+        ...userProfile,
+        isSuperAdmin: userProfile.isSuperAdmin || isSuperAdmin,
+      });
+
+      setUsername('');
+      setEmail('');
+      setPassword('');
+      setIsSuperAdmin(false);
+    } catch (err) {
+      setAuthError(
+        err.message ||
+          (isRegister
+            ? 'Не вдалося зареєструватися. Спробуйте ще раз.'
+            : 'Не вдалося увійти. Спробуйте ще раз.')
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSwitchMode = (nextMode) => {
+    setAuthError('');
+    onSwitchMode(nextMode);
+  };
+
+  const handleClose = () => {
+    setAuthError('');
+    onClose();
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={handleClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-top">
           <div className="modal-brand">
@@ -84,7 +113,7 @@ export default function AuthModal({
           <button
             type="button"
             className="modal-close-btn"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Закрити вікно"
           >
             <X size={17} />
@@ -101,7 +130,7 @@ export default function AuthModal({
           <button
             type="button"
             className={`modal-tab ${!isRegister ? 'modal-tab-active' : ''}`}
-            onClick={() => onSwitchMode('login')}
+            onClick={() => handleSwitchMode('login')}
           >
             <LogIn size={14} />
             <span>Вхід</span>
@@ -110,7 +139,7 @@ export default function AuthModal({
           <button
             type="button"
             className={`modal-tab ${isRegister ? 'modal-tab-active' : ''}`}
-            onClick={() => onSwitchMode('register')}
+            onClick={() => handleSwitchMode('register')}
           >
             <UserPlus size={14} />
             <span>Реєстрація</span>
@@ -121,6 +150,16 @@ export default function AuthModal({
           <div className="auth-notice">
             <AlertCircle size={16} className="shrink-0" />
             <span>{notice}</span>
+          </div>
+        )}
+
+        {authError && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-medium text-rose-200"
+          >
+            <AlertCircle size={16} className="mt-px shrink-0 text-rose-400" />
+            <span className="whitespace-pre-line">{authError}</span>
           </div>
         )}
 
@@ -147,13 +186,14 @@ export default function AuthModal({
 
           <div className="form-group">
             <label className="form-label" htmlFor="auth-email">
-              Електронна пошта
+              {isRegister ? 'Електронна пошта' : 'Електронна пошта або логін'}
             </label>
             <div className="form-input-wrap">
               <Mail size={16} />
               <input
                 id="auth-email"
-                type="email"
+                type={isRegister ? 'email' : 'text'}
+                autoComplete={isRegister ? 'email' : 'username'}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="form-input"
@@ -172,6 +212,7 @@ export default function AuthModal({
               <input
                 id="auth-password"
                 type="password"
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="form-input"
@@ -192,9 +233,28 @@ export default function AuthModal({
             <span>Увійти з правами Суперадміністратора (Django Staff)</span>
           </label>
 
-          <button type="submit" className="form-submit-btn">
-            {isRegister ? <UserPlus size={17} /> : <LogIn size={17} />}
-            <span>{isRegister ? 'Зареєструватися' : 'Увійти'}</span>
+          <button
+            type="submit"
+            className="form-submit-btn disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={isSubmitting}
+            aria-busy={isSubmitting}
+          >
+            {isSubmitting ? (
+              <Loader2 size={17} className="animate-spin" />
+            ) : isRegister ? (
+              <UserPlus size={17} />
+            ) : (
+              <LogIn size={17} />
+            )}
+            <span>
+              {isSubmitting
+                ? isRegister
+                  ? 'Реєструємо...'
+                  : 'Входимо...'
+                : isRegister
+                  ? 'Зареєструватися'
+                  : 'Увійти'}
+            </span>
           </button>
         </form>
       </div>

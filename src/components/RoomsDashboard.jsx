@@ -14,12 +14,15 @@ import {
   X,
   DoorOpen,
   Crown,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 
 export default function RoomsDashboard({
   currentUser,
   rooms,
   roomModalMode,
+  roomModalError,
   onOpenAuth,
   onOpenRoomModal,
   onCloseRoomModal,
@@ -30,6 +33,7 @@ export default function RoomsDashboard({
   const [copiedCode, setCopiedCode] = useState('');
   const [roomName, setRoomName] = useState('');
   const [roomCode, setRoomCode] = useState('');
+  const [isRoomSubmitting, setIsRoomSubmitting] = useState(false);
 
   useEffect(() => {
     if (!roomModalMode) return;
@@ -47,14 +51,22 @@ export default function RoomsDashboard({
     setTimeout(() => setCopiedCode(''), 2000);
   };
 
-  const handleModalSubmit = (e) => {
+  const handleModalSubmit = async (e) => {
     e.preventDefault();
-    if (roomModalMode === 'join') {
-      onJoinRoom(roomCode);
-      setRoomCode('');
-    } else {
-      onCreateRoom(roomName.trim());
-      setRoomName('');
+    if (isRoomSubmitting) return;
+
+    setIsRoomSubmitting(true);
+    try {
+      // Поле очищаємо лише після успішного запиту до сервера
+      if (roomModalMode === 'join') {
+        const isJoined = await onJoinRoom(roomCode);
+        if (isJoined) setRoomCode('');
+      } else {
+        const isCreated = await onCreateRoom(roomName.trim());
+        if (isCreated) setRoomName('');
+      }
+    } finally {
+      setIsRoomSubmitting(false);
     }
   };
 
@@ -332,6 +344,19 @@ export default function RoomsDashboard({
               </button>
             </div>
 
+            {roomModalError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs font-medium text-rose-200"
+              >
+                <AlertCircle
+                  size={16}
+                  className="mt-px shrink-0 text-rose-400"
+                />
+                <span className="whitespace-pre-line">{roomModalError}</span>
+              </div>
+            )}
+
             <form className="auth-form" onSubmit={handleModalSubmit}>
               {roomModalMode === 'join' ? (
                 <div className="form-group">
@@ -374,8 +399,15 @@ export default function RoomsDashboard({
                 </div>
               )}
 
-              <button type="submit" className="form-submit-btn">
-                {roomModalMode === 'join' ? (
+              <button
+                type="submit"
+                className="form-submit-btn disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={isRoomSubmitting}
+                aria-busy={isRoomSubmitting}
+              >
+                {isRoomSubmitting ? (
+                  <Loader2 size={17} className="animate-spin" />
+                ) : roomModalMode === 'join' ? (
                   <DoorOpen size={17} />
                 ) : (
                   <PlusCircle size={17} />

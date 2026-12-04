@@ -33,6 +33,7 @@ import {
   markRoomMovieWatched,
   fetchRoomWatchedMovies,
   fetchRoomRecommendations,
+  removeRoomParticipantOnServer,
 } from '../api/kinovoteApi';
 
 function mapPoolEntryToMovie(entry, currentUserEmail) {
@@ -380,12 +381,24 @@ export default function RoomWorkspace({
     });
   };
 
-  const handleRemoveParticipant = (participantEmail) => {
-    if (!isHost || participantEmail === currentUser.email) return;
+  const handleRemoveParticipant = async (person) => {
+    if (!isHost || person.email === currentUser.email) return;
+    setActionError('');
+
+    // Для серверних кімнат спершу видаляємо учасника в базі даних
+    if (isBackendRoom && person.id) {
+      try {
+        await removeRoomParticipantOnServer(room.id, person.id);
+      } catch (err) {
+        setActionError(`Не вдалося видалити учасника: ${err.message}`);
+        return;
+      }
+    }
+
     onUpdateRoom({
       ...room,
       participants: room.participants.filter(
-        (p) => p.email !== participantEmail
+        (p) => p.email !== person.email
       ),
     });
   };
@@ -741,7 +754,7 @@ export default function RoomWorkspace({
               {isHost && person.email !== currentUser.email && (
                 <button
                   type="button"
-                  onClick={() => handleRemoveParticipant(person.email)}
+                  onClick={() => handleRemoveParticipant(person)}
                   className="rounded-lg p-2 text-zinc-400 transition hover:bg-rose-500/15 hover:text-rose-400"
                   title="Видалити учасника"
                 >
